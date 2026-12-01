@@ -25,6 +25,22 @@ impl MarkFile {
         }
     }
 
+    /// The file written for `track`: its name, a hash of its whole path, so
+    /// two tracks of the same name in different folders write different
+    /// files, and this format's suffix.
+    pub fn file_name(self, track: &Path) -> String {
+        // FNV-1a, 32 bits: fixed, unlike std's hasher, so a re-export
+        // replaces the file an earlier version of playr wrote.
+        let hash = (track.to_string_lossy().bytes()).fold(0x811c_9dc5u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        format!(
+            "{}-{hash:08x}{}",
+            crate::samples::name_for(track),
+            self.suffix()
+        )
+    }
+
     /// What follows the track's name in the file's name.
     pub fn suffix(self) -> &'static str {
         match self {
@@ -53,8 +69,9 @@ pub fn audacity(marks: &[(Duration, Option<String>)]) -> String {
 
 /// A cue sheet for the track at `track`, a track starting at each mark, and
 /// one from the start before the first mark if it is not at 0. A track is
-/// titled by its mark's label, else by its number.
-pub fn cue(track: &Path, marks: &[(Duration, Option<String>)]) -> String {
+/// titled by its mark's label, else by its number. Also returns how many
+/// marks were left out: a cue sheet holds 99 tracks.
+pub fn cue(track: &Path, marks: &[(Duration, Option<String>)]) -> (String, usize) {
     let kind = match track
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -69,8 +86,10 @@ pub fn cue(track: &Path, marks: &[(Duration, Option<String>)]) -> String {
         starts.push((Duration::ZERO, None));
     }
     starts.extend(marks.iter().map(|(at, label)| (*at, label.as_deref())));
+    let left_out = starts.len().saturating_sub(MAX_TRACKS);
+    starts.truncate(MAX_TRACKS);
     // The whole path, so the sheet plays from anywhere; a title is cut to 80.
-    let file = track.to_string_lossy().replace('"', "'");
+    let file = crate::m3u::plain(&track.to_string_lossy()).replace('"', "'");
     let mut out = format!("FILE \"{file}\" {kind}\n");
     for (n, (at, label)) in (1..).zip(starts) {
         let title = label.map_or_else(|| format!("Track {n:02}"), quoted);
@@ -79,8 +98,11 @@ pub fn cue(track: &Path, marks: &[(Duration, Option<String>)]) -> String {
             index(at)
         ));
     }
-    out
+    (out, left_out)
 }
+
+/// The most tracks a cue sheet numbers, `TRACK 01` to `TRACK 99`.
+const MAX_TRACKS: usize = 99;
 
 /// `text` safe inside a cue sheet's quotes, which it has no escape for, and
 /// within the 80 characters the format allows a title.

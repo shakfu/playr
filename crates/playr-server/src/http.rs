@@ -4,14 +4,18 @@
 //! Every request needs the token, from the cookie that `GET /?token=` sets,
 //! unless the server is open. Open or not, the `Host` header must name this
 //! machine, not a domain an attacker could point at it, and a POST's `Origin`
-//! must match it. Every response closes its
+//! must match it. A POST also needs the [`POST_HEADER`], which a form cannot
+//! send and another site's script cannot without a CORS preflight that this
+//! server never grants: a browser may leave `Origin` out. Every response
+//! closes its
 //! connection, so no request waits behind another.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use playr_app::action::Action;
@@ -26,12 +30,20 @@ const PAGE: &str = include_str!("page.html");
 
 const COOKIE: &str = "playr_token";
 
+/// The header every POST carries, with any value; the page sends it.
+pub const POST_HEADER: &str = "x-playr";
+
 /// The largest request head and body read; more is refused.
 const HEAD_LIMIT: usize = 8 * 1024;
 const BODY_LIMIT: usize = 4 * 1024;
 
 /// Connections open at once, most of them event streams.
 const CONNECTIONS: usize = 32;
+
+/// Connections open at once from one address, so one host on the network
+/// cannot hold every one. A browser opens six to a host. Loopback is exempt:
+/// a reverse proxy on this machine carries every client's requests.
+const PER_PEER: usize = 8;
 
 /// Event streams open at once. The rest of [`CONNECTIONS`] is kept for
 /// requests, so pages left open cannot lock out the commands.
@@ -72,17 +84,53 @@ pub struct Config {
 /// What every connection's thread shares.
 struct Context {
     config: Config,
-    requests: Sender<Request>,
+    requests: SyncSender<Request>,
     latest: Arc<Latest>,
     open: AtomicUsize,
     streams: AtomicUsize,
+    /// Connections open from each address but loopback.
+    peers: Peers,
+}
+
+/// Connections open from each address but loopback.
+#[derive(Default)]
+struct Peers(Mutex<HashMap<IpAddr, usize>>);
+
+impl Peers {
+    /// Counts a connection from `peer`, or refuses it at [`PER_PEER`].
+    fn admit(&self, peer: Option<IpAddr>) -> bool {
+        let Some(peer) = peer.filter(|p| !p.is_loopback()) else {
+            return true;
+        };
+        let mut peers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = peers.entry(peer).or_default();
+        if *open == PER_PEER {
+            return false;
+        }
+        *open += 1;
+        true
+    }
+
+    /// Uncounts a connection [`Peers::admit`] counted.
+    fn leave(&self, peer: Option<IpAddr>) {
+        let Some(peer) = peer.filter(|p| !p.is_loopback()) else {
+            return;
+        };
+        let mut peers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = peers.get_mut(&peer) {
+            *open -= 1;
+            if *open == 0 {
+                peers.remove(&peer);
+            }
+        }
+    }
 }
 
 /// Serves `listener` until accepting fails, a thread per connection.
 pub fn serve(
     listener: TcpListener,
     config: Config,
-    requests: Sender<Request>,
+    requests: SyncSender<Request>,
     latest: Arc<Latest>,
 ) -> io::Result<()> {
     let context = Arc::new(Context {
@@ -91,6 +139,7 @@ pub fn serve(
         latest,
         open: AtomicUsize::new(0),
         streams: AtomicUsize::new(0),
+        peers: Peers::default(),
     });
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
@@ -98,8 +147,14 @@ pub fn serve(
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
+        let peer = stream.peer_addr().ok().map(|a| a.ip());
+        if !context.peers.admit(peer) {
+            let _ = respond(&mut stream, 503, "text/plain", &[], b"too many connections");
+            continue;
+        }
         if context.open.fetch_add(1, Ordering::SeqCst) >= CONNECTIONS {
             context.open.fetch_sub(1, Ordering::SeqCst);
+            context.peers.leave(peer);
             let _ = respond(&mut stream, 503, "text/plain", &[], b"too many connections");
             continue;
         }
@@ -107,6 +162,7 @@ pub fn serve(
         std::thread::spawn(move || {
             let _ = handle(&mut stream, &context);
             context.open.fetch_sub(1, Ordering::SeqCst);
+            context.peers.leave(peer);
         });
     }
     Ok(())
@@ -218,7 +274,10 @@ fn handle(stream: &mut TcpStream, context: &Context) -> io::Result<()> {
             .or_else(|| origin.strip_prefix("https://"))
             == Some(host)
     };
-    if request.method == "POST" && request.header("origin").is_some_and(|o| !same_site(o)) {
+    if request.method == "POST"
+        && (request.header("origin").is_some_and(|o| !same_site(o))
+            || request.header(POST_HEADER).is_none())
+    {
         return text(stream, 403, "request from another site");
     }
 
@@ -347,9 +406,12 @@ fn handle(stream: &mut TcpStream, context: &Context) -> io::Result<()> {
 
 /// Sends `request` to the owner, and answers 204 once it is queued.
 fn perform(stream: &mut TcpStream, context: &Context, request: Request) -> io::Result<()> {
-    match context.requests.send(request) {
+    match context.requests.try_send(request) {
         Ok(()) => respond(stream, 204, "text/plain", &[], b""),
-        Err(_) => respond(stream, 503, "text/plain", &[], b"playr is stopping"),
+        Err(TrySendError::Full(_)) => respond(stream, 503, "text/plain", &[], b"playr is busy"),
+        Err(TrySendError::Disconnected(_)) => {
+            respond(stream, 503, "text/plain", &[], b"playr is stopping")
+        }
     }
 }
 
@@ -357,7 +419,7 @@ fn perform(stream: &mut TcpStream, context: &Context, request: Request) -> io::R
 /// answer. `None` means the request was not done, and never will be.
 fn ask<T>(context: &Context, make: impl FnOnce(Reply<T>) -> Request) -> Option<T> {
     let (reply, answer) = Reply::new();
-    context.requests.send(make(reply)).ok()?;
+    context.requests.try_send(make(reply)).ok()?;
     answer.wait(context.config.answer_within)
 }
 
@@ -580,4 +642,25 @@ fn respond(
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_address_holds_at_most_its_share_and_loopback_any() {
+        let peers = Peers::default();
+        let lan = Some(IpAddr::from([192, 168, 1, 20]));
+        for _ in 0..PER_PEER {
+            assert!(peers.admit(lan));
+        }
+        assert!(!peers.admit(lan), "past the share");
+        assert!(peers.admit(Some(IpAddr::from([192, 168, 1, 21]))));
+        peers.leave(lan);
+        assert!(peers.admit(lan), "a closed connection's place is free");
+        for _ in 0..CONNECTIONS {
+            assert!(peers.admit(Some(IpAddr::from([127, 0, 0, 1]))));
+        }
+    }
 }

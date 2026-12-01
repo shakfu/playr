@@ -127,7 +127,7 @@ fn numbers_are_checked_against_their_range() {
 fn the_listener_opens_bundles_and_skips_what_it_cannot_read() {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = socket.local_addr().unwrap();
-    let (send, requests) = mpsc::channel();
+    let (send, requests) = mpsc::sync_channel(playr_server::owner::QUEUE);
     std::thread::spawn(move || osc::listen(socket, send));
 
     let client = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -153,6 +153,36 @@ fn the_listener_opens_bundles_and_skips_what_it_cannot_read() {
         }
     }
     assert_eq!(got, [Action::Stop, Action::SetSpeed(200)]);
+}
+
+/// A flood while the owner is busy fills the queue and the rest is dropped,
+/// so the listener neither blocks nor queues without bound.
+#[test]
+fn a_flood_past_the_queue_is_dropped() {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap();
+    let (send, requests) = mpsc::sync_channel(4);
+    std::thread::spawn(move || osc::listen(socket, send));
+
+    let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let stop = rosc::encoder::encode(&OscPacket::Message(message("/playr/stop", vec![]))).unwrap();
+    for _ in 0..20 {
+        client.send_to(&stop, addr).unwrap();
+    }
+    // A last, distinct message shows the listener read past the full queue.
+    let speed = OscPacket::Message(message("/playr/speed", vec![OscType::Int(2)]));
+    client
+        .send_to(&rosc::encoder::encode(&speed).unwrap(), addr)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(requests.try_iter().count(), 4);
+    client
+        .send_to(&rosc::encoder::encode(&speed).unwrap(), addr)
+        .unwrap();
+    match requests.recv_timeout(Duration::from_secs(2)).unwrap() {
+        Request::Perform(action) => assert_eq!(action, Action::SetSpeed(200)),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

@@ -16,6 +16,16 @@ pub const ALREADY_RUNNING: &str =
 #[derive(Debug)]
 pub struct Instance {
     _lock: Option<File>,
+    /// Why the lock could not be taken, when it could not.
+    unlocked: Option<String>,
+}
+
+impl Instance {
+    /// Why this playr runs without the lock, so a second could start; `None`
+    /// when it holds it.
+    pub fn unlocked(&self) -> Option<&str> {
+        self.unlocked.as_deref()
+    }
 }
 
 /// The lock file, beside the default library.
@@ -35,17 +45,25 @@ pub fn claim_at(path: &Path) -> Result<Instance, String> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    let unlocked = |e: std::io::Error| Instance {
+        _lock: None,
+        unlocked: Some(format!("{}: {e}", path.display())),
+    };
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(path);
-    let Ok(file) = file else {
-        return Ok(Instance { _lock: None });
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => return Ok(unlocked(e)),
     };
     match file.try_lock() {
-        Ok(()) => Ok(Instance { _lock: Some(file) }),
+        Ok(()) => Ok(Instance {
+            _lock: Some(file),
+            unlocked: None,
+        }),
         Err(TryLockError::WouldBlock) => Err(ALREADY_RUNNING.into()),
-        Err(TryLockError::Error(_)) => Ok(Instance { _lock: None }),
+        Err(TryLockError::Error(e)) => Ok(unlocked(e)),
     }
 }

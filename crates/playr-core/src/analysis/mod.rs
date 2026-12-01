@@ -576,7 +576,9 @@ pub fn update_albums(
         }
     }
     let stats = db::analysis::stats(conn)?;
-    let tx = conn.transaction()?;
+    // Immediate: it reads before it writes, and under WAL a deferred one
+    // fails with SQLITE_BUSY_SNAPSHOT if another connection commits between.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut written = 0;
     for key in keys {
         let tracks = members.get(key).map(Vec::as_slice).unwrap_or_default();

@@ -172,6 +172,9 @@ pub enum Message {
     MasterFailed(String),
     /// playr-server's page is at this address, said at the start of `--tui`.
     Serving(String),
+    /// The lock file could not be taken, for this reason; see
+    /// [`crate::instance`].
+    Unlocked(String),
     /// This many rows are picked in the view shown.
     Picked(usize),
     /// This many picked rows were removed.
@@ -310,6 +313,9 @@ pub fn text(message: &Message) -> String {
         }
         Message::MasterFailed(e) => format!("master recording: {e}"),
         Message::Serving(address) => format!("serving the page at {address}"),
+        Message::Unlocked(why) => {
+            format!("not locked, so a second playr could start: {why}")
+        }
         Message::Picked(0) => "no rows picked".into(),
         Message::Picked(1) => "1 row picked".into(),
         Message::Picked(n) => format!("{n} rows picked"),
@@ -493,14 +499,22 @@ fn outcome_text(outcome: &Outcome) -> String {
             path,
             format,
             marks,
+            left_out,
         } => format!(
-            "wrote {} as {} to {}",
+            "wrote {} as {} to {}{}",
             count(*marks, "mark"),
             match format {
                 playr_core::labels::MarkFile::Audacity => "Audacity labels",
                 playr_core::labels::MarkFile::Cue => "a cue sheet",
             },
-            home_as_tilde(path)
+            home_as_tilde(path),
+            match left_out {
+                0 => String::new(),
+                n => format!(
+                    ", {} left out: a cue sheet holds 99 tracks",
+                    count(*n, "mark")
+                ),
+            }
         ),
         Outcome::MarkMoved { from, to } => {
             format!("moved mark from {} to {}", fmt_time(*from), fmt_time(*to))

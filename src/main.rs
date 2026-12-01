@@ -452,6 +452,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // running playr from a pipe or a service is an easy mistake to make.
     let mut terminal = ratatui::try_init().map_err(|e| format!("playr needs a terminal: {e}"))?;
     let mut app = ui::App::configured(conn, player, start, config);
+    if let Some(why) = _instance.as_ref().and_then(|i| i.unlocked()) {
+        app.notify(playr_app::message::Message::Unlocked(why.into()));
+    }
     // crossterm drops colour under NO_COLOR (https://no-color.org) with an SGR
     // reset, which also clears the cursor row's reverse video, so playr drops it.
     app.set_colour(std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()));

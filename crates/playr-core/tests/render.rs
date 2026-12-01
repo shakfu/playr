@@ -162,3 +162,73 @@ fn a_volume_change_ramps_across_a_callback() {
     callback(&mut out, &mut consumer, &shared, &mut meter);
     assert!(out.iter().all(|s| (s - 0.2).abs() < 1e-6), "{out:?}");
 }
+
+/// A faded pause ramps one call down to silence and leaves the rest of the
+/// ring; the resume ramps one call back up from it.
+#[test]
+fn a_faded_pause_ramps_down_and_the_resume_ramps_up() {
+    let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(64);
+    let shared = Shared::new();
+    let mut meter = Meter::new(8000, 2);
+    for _ in 0..24 {
+        producer.push(0.5).unwrap();
+    }
+    shared.fade.store(true, Ordering::Relaxed);
+    shared.paused.store(true, Ordering::Relaxed);
+    let mut out = [9.0f32; 8];
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    // Four frames from 0.5 down: each frame lower, the last silent.
+    assert_eq!(out, [0.375, 0.375, 0.25, 0.25, 0.125, 0.125, 0.0, 0.0]);
+
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.0; 8]);
+    assert_eq!(shared.frames_out.load(Ordering::Relaxed), 4);
+
+    shared.paused.store(false, Ordering::Relaxed);
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.125, 0.125, 0.25, 0.25, 0.375, 0.375, 0.5, 0.5]);
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.5; 8]);
+}
+
+/// After a faded pause, a play without the fade, as a one-shot's, starts at
+/// the volume: the one-shot's own fades are sample-exact.
+#[test]
+fn a_hard_play_after_a_faded_pause_starts_at_the_volume() {
+    let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(64);
+    let shared = Shared::new();
+    let mut meter = Meter::new(8000, 2);
+    for _ in 0..24 {
+        producer.push(0.5).unwrap();
+    }
+    shared.fade.store(true, Ordering::Relaxed);
+    shared.paused.store(true, Ordering::Relaxed);
+    let mut out = [9.0f32; 8];
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.0; 8]);
+
+    shared.fade.store(false, Ordering::Relaxed);
+    shared.paused.store(false, Ordering::Relaxed);
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.5; 8]);
+}
+
+/// A pause without the fade, as a cued track's, cuts at once and keeps the
+/// level, so the play that follows starts at full scale.
+#[test]
+fn a_hard_pause_cuts_and_plays_on_at_the_volume() {
+    let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(64);
+    let shared = Shared::new();
+    let mut meter = Meter::new(8000, 2);
+    for _ in 0..8 {
+        producer.push(0.5).unwrap();
+    }
+    shared.paused.store(true, Ordering::Relaxed);
+    let mut out = [9.0f32; 8];
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.0; 8]);
+    shared.paused.store(false, Ordering::Relaxed);
+    callback(&mut out, &mut consumer, &shared, &mut meter);
+    assert_eq!(out, [0.5; 8]);
+}

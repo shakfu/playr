@@ -157,9 +157,7 @@ impl Backend for Cpal {
                 build::<i16>(device, &config, consumer, bus, shared, events, to_i16)
             }
             SampleFormat::U16 => {
-                build::<u16>(device, &config, consumer, bus, shared, events, |v| {
-                    ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16
-                })
+                build::<u16>(device, &config, consumer, bus, shared, events, to_u16)
             }
             other => {
                 return Err(OutputError::Build(format!(
@@ -512,6 +510,12 @@ pub struct Shared {
     /// devices commonly reject `snd_pcm_pause` (errno 77), and stopping the
     /// device also risks a click on resume.
     pub paused: AtomicBool,
+    /// Set by [`Output::fade_out`] and [`Output::fade_in`]: the callback ramps
+    /// the player to silence, or back from it, over one call.
+    pub fade: AtomicBool,
+    /// Set by the callback once a faded pause has reached silence, and
+    /// cleared when it plays again. Only the callback writes it.
+    pub faded: AtomicBool,
     /// Silences the callback as `paused` does, while the engine refills a ring
     /// that a seek emptied or a new stream started with. A device started on
     /// the first few frames underruns when the engine is late with the next.
@@ -583,6 +587,8 @@ impl Shared {
             volume: AtomicU32::new(1.0f32.to_bits()),
             applied: AtomicU32::new(1.0f32.to_bits()),
             paused: AtomicBool::new(false),
+            fade: AtomicBool::new(false),
+            faded: AtomicBool::new(false),
             priming: AtomicBool::new(false),
             position_rate: AtomicU32::new(0),
             track_start: AtomicU64::new(0),
@@ -687,12 +693,30 @@ impl Output {
         })
     }
 
+    /// Plays at once at the volume, as a new track or a one-shot must.
     pub fn play(&self) {
-        self.shared.paused.store(false, Ordering::Relaxed);
+        self.shared.fade.store(false, Ordering::Relaxed);
+        self.shared.paused.store(false, Ordering::Release);
     }
 
+    /// Plays, ramping up from silence over one callback after a
+    /// [`Self::fade_out`].
+    pub fn fade_in(&self) {
+        self.shared.fade.store(true, Ordering::Relaxed);
+        self.shared.paused.store(false, Ordering::Release);
+    }
+
+    /// Silences the player at once, as a cued track must be.
     pub fn pause(&self) {
-        self.shared.paused.store(true, Ordering::Relaxed);
+        self.shared.fade.store(false, Ordering::Relaxed);
+        self.shared.paused.store(true, Ordering::Release);
+    }
+
+    /// Pauses over one callback, from the volume to silence, so it does not
+    /// click.
+    pub fn fade_out(&self) {
+        self.shared.fade.store(true, Ordering::Relaxed);
+        self.shared.paused.store(true, Ordering::Release);
     }
 
     /// Frames currently sitting in the ring, not yet played.
@@ -782,17 +806,33 @@ pub fn render<T>(
     bus.commands();
     let ch = channels as usize;
     let frames = out.len() / ch;
-    let silent = shared.paused.load(Ordering::Relaxed) || shared.priming.load(Ordering::Relaxed);
+    let paused = shared.paused.load(Ordering::Acquire);
+    let priming = shared.priming.load(Ordering::Relaxed);
+    let fade = shared.fade.load(Ordering::Relaxed);
+    let faded = shared.faded.load(Ordering::Relaxed);
+    // A faded pause plays one more call, down to silence.
+    let fading = paused && !priming && fade && !faded;
+    let silent = (paused || priming) && !fading;
+    let to = if fading { 0.0 } else { shared.volume() };
+    // Ramped across the call, so a volume change does not step. Out of a
+    // faded pause, `fade_in` ramps up from silence and `play` starts at `to`.
+    let mut from = f32::from_bits(shared.applied.load(Ordering::Relaxed));
+    if faded && !silent {
+        shared.faded.store(false, Ordering::Relaxed);
+        from = if fade { 0.0 } else { to };
+    }
+    if fading {
+        shared.faded.store(true, Ordering::Relaxed);
+    }
     if !bus.is_empty() || bus.recording() {
-        return mixed(out, consumer, bus, shared, eq, meter, ch, conv, !silent);
+        return mixed(
+            out, consumer, bus, shared, eq, meter, ch, conv, !silent, from, to,
+        );
     }
     if silent {
         out.iter_mut().for_each(|slot| *slot = conv(0.0));
         return;
     }
-    // Ramped across the call, so a volume change does not step.
-    let from = f32::from_bits(shared.applied.load(Ordering::Relaxed));
-    let to = shared.volume();
     let step = (to - from) / frames.max(1) as f32;
     eq.follow(shared.eq.get());
     // Whole frames, counted once: the engine pushes whole frames, but a pop
@@ -832,7 +872,8 @@ pub fn render<T>(
 }
 
 /// [`render`] with sources attached: the master is the player, silent unless
-/// `playing`, plus the sources' main, frame by frame, routed with the cue.
+/// `playing`, ramped from `from` to `to`, plus the sources' main, frame by frame, routed
+/// with the cue.
 /// The player's channels past the second pass through.
 #[allow(clippy::too_many_arguments)]
 fn mixed<T>(
@@ -845,12 +886,10 @@ fn mixed<T>(
     ch: usize,
     conv: fn(f32) -> T,
     playing: bool,
+    from: f32,
+    to: f32,
 ) {
     let frames = out.len() / ch;
-    let (from, to) = (
-        f32::from_bits(shared.applied.load(Ordering::Relaxed)),
-        shared.volume(),
-    );
     let step = (to - from) / frames.max(1) as f32;
     let mut filled = match playing {
         true => consumer.slots().min(out.len()) / ch * ch,
@@ -962,6 +1001,8 @@ fn handover_frame(bus: &mut Bus, shared: &Shared, frames: usize) -> Option<usize
     }
     let k = (at - base) as usize;
     bus.start_at(id, k);
+    // Cut on the frame, not faded: the source takes over there.
+    shared.fade.store(false, Ordering::Relaxed);
     shared.paused.store(true, Ordering::Relaxed);
     shared.handed.store(true, Ordering::Relaxed);
     Some(k)
@@ -1014,7 +1055,7 @@ pub fn inexact(
         why.push("the tape or decks share the output");
     }
     let width = match status.output_format {
-        Some(SampleFormat::I16) => Some(16),
+        Some(SampleFormat::I16 | SampleFormat::U16) => Some(16),
         Some(SampleFormat::I24 | SampleFormat::F32) => Some(24),
         Some(SampleFormat::I32) => Some(32),
         Some(SampleFormat::F64) => Some(53),
@@ -1035,6 +1076,11 @@ pub fn inexact(
 /// A sample as 16-bit PCM.
 pub fn to_i16(v: f32) -> i16 {
     (v * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+}
+
+/// A sample as unsigned 16-bit PCM: [`to_i16`] offset by half the range.
+pub fn to_u16(v: f32) -> u16 {
+    (to_i16(v) as u16) ^ 0x8000
 }
 
 /// A sample as 24-bit PCM, in an `i32`.

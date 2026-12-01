@@ -59,8 +59,10 @@ impl Session {
     }
 
     /// Writes the playing track's marks, with their labels, as `format`, to
-    /// the samples directory, named after the track. A file written before
-    /// is replaced: it is made from the marks, which may have changed.
+    /// the samples directory, named by [`MarkFile::file_name`]. A file written
+    /// before is replaced: it is made from the marks, which may have changed.
+    ///
+    /// [`MarkFile::file_name`]: crate::labels::MarkFile::file_name
     pub fn export_marks(&mut self, format: crate::labels::MarkFile) -> Notice {
         let (path, _) = match self.playing_track() {
             Ok(track) => track,
@@ -77,20 +79,19 @@ impl Session {
                 (m.time(), label.map(|(_, l)| l.clone()))
             })
             .collect();
-        let text = match format {
-            crate::labels::MarkFile::Audacity => crate::labels::audacity(&labelled),
+        let (text, left_out) = match format {
+            crate::labels::MarkFile::Audacity => (crate::labels::audacity(&labelled), 0),
             crate::labels::MarkFile::Cue => crate::labels::cue(&path, &labelled),
         };
-        let file = self
-            .samples
-            .join(format!("{}{}", samples::name_for(&path), format.suffix()));
+        let file = self.samples.join(format.file_name(&path));
         let written =
             std::fs::create_dir_all(&self.samples).and_then(|()| std::fs::write(&file, text));
         match written {
             Ok(()) => Outcome::MarksExported {
                 path: file,
                 format,
-                marks: marks.len(),
+                marks: marks.len() - left_out,
+                left_out,
             }
             .into(),
             Err(e) => Notice::Failed {

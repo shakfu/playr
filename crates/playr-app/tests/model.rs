@@ -1871,13 +1871,21 @@ fn a_selected_mark_is_labelled_and_the_marks_exported() {
     );
 
     model.perform(Action::ExportMarks(MarkFile::Audacity));
-    let written = dir.path().join("samples/long-labels.txt");
+    let written = dir
+        .path()
+        .join("samples")
+        .join(MarkFile::Audacity.file_name(&file));
     assert_eq!(
         std::fs::read_to_string(&written).unwrap(),
         "2.000000\t2.000000\t\n5.000000\t5.000000\tsolo two\n"
     );
     model.perform(Action::ExportMarks(MarkFile::Cue));
-    let sheet = std::fs::read_to_string(dir.path().join("samples/long.cue")).unwrap();
+    let sheet = std::fs::read_to_string(
+        dir.path()
+            .join("samples")
+            .join(MarkFile::Cue.file_name(&file)),
+    )
+    .unwrap();
     assert!(
         sheet.contains("TITLE \"solo two\"\n    INDEX 01 00:05:00"),
         "{sheet}"

@@ -95,10 +95,11 @@ fn nothing_usable_is_reported_as_no_plan() {
 /// a decoder hands them over: divided by a power of two.
 #[test]
 fn integer_formats_return_integer_sources_exactly() {
-    use playr_core::audio::output::{to_i16, to_i24, to_i32};
+    use playr_core::audio::output::{to_i16, to_i24, to_i32, to_u16};
     for v in i16::MIN..=i16::MAX {
         let s = f32::from(v) / 32_768.0;
         assert_eq!(to_i16(s), v);
+        assert_eq!(i32::from(to_u16(s)), i32::from(v) + 32_768);
         assert_eq!(to_i32(s), i32::from(v) << 16);
     }
     for v in (-8_388_608..8_388_608).step_by(997).chain([8_388_607]) {
@@ -111,6 +112,8 @@ fn integer_formats_return_integer_sources_exactly() {
     assert_eq!(to_i24(1.5), 8_388_607);
     assert_eq!(to_i32(1.0), i32::MAX);
     assert_eq!(to_i16(f32::NAN), 0);
+    assert_eq!((to_u16(1.0), to_u16(-2.0)), (u16::MAX, 0));
+    assert_eq!(to_u16(f32::NAN), 32_768);
 }
 
 /// Bit-perfect needs a `hw:` device, no change to any sample, and a format

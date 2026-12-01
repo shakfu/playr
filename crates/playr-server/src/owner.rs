@@ -29,6 +29,11 @@ pub const IDLE: Duration = Duration::from_millis(250);
 /// to the next track, so a fader dragged to its top would skip tracks.
 pub const END_MARGIN: Duration = Duration::from_millis(100);
 
+/// Requests waiting for the owner at most. Each runs a refresh, so an OSC
+/// flood would otherwise grow the queue without bound and hold up the page's
+/// requests behind it. Room for a few bundles of a TouchOSC layout.
+pub const QUEUE: usize = 256;
+
 /// Why the owner refused a request: an HTTP status and the reason.
 pub type Refused = (u16, String);
 

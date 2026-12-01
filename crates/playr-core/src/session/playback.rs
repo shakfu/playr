@@ -459,10 +459,9 @@ impl Session {
     }
 
     /// Remembers a session value under `key`, if there is a library file.
-    pub fn set_state(&self, key: &str, value: &str) {
-        if self.has_library_file() {
-            let _ = db::set_state(&self.conn, key, value);
-        }
+    /// False when the write failed.
+    pub fn set_state(&self, key: &str, value: &str) -> bool {
+        !self.has_library_file() || db::set_state(&self.conn, key, value).is_ok()
     }
 
     /// Forgets where to take up, after a refused offer or a stop.

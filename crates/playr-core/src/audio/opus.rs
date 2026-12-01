@@ -10,6 +10,8 @@
 //! the playback path. The cost is that building playr now needs a C compiler and
 //! cmake, which vendor and build libopus.
 
+use std::sync::{Mutex, PoisonError};
+
 use symphonia::core::audio::GenericAudioBufferRef;
 use symphonia::core::audio::{AsGenericAudioBufferRef, AudioBuffer, AudioMut, AudioSpec};
 use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
@@ -87,35 +89,36 @@ const VORBIS_TO_WAVE: [&[usize]; 8] = [
     &[0, 2, 1, 7, 5, 6, 3, 4],
 ];
 
-/// libopus decoder state, marked `Sync`.
+/// libopus decoder state, in a `Mutex` to make it `Sync`.
 ///
 /// `opus::Decoder` declares `Send` but not `Sync`, while Symphonia's
-/// `AudioDecoder` requires both. `Sync` is sound here: every method that changes
-/// decoder state takes `&mut self`, and the one `&self` method
-/// (`get_nb_samples`) hands the decoder to libopus as a `const` pointer and only
-/// parses the packet. A shared `&Decoder` therefore cannot reach mutable libopus
-/// state from any thread.
-enum SyncDecoder {
+/// `AudioDecoder` requires both. Every use has `&mut self`, so
+/// [`Mutex::get_mut`] reaches it without locking.
+struct SyncDecoder(Mutex<Inner>);
+
+enum Inner {
     One(opus::Decoder),
     /// Surround: several streams, each mono or a coupled pair.
     Multi(opus::MSDecoder),
 }
 
-// SAFETY: see the type comment above; `MSDecoder` is the same shape.
-unsafe impl Sync for SyncDecoder {}
-
 impl SyncDecoder {
+    fn get(&mut self) -> &mut Inner {
+        // Never locked, so never poisoned.
+        self.0.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn decode_float(&mut self, packet: &[u8], out: &mut [f32]) -> opus::Result<usize> {
-        match self {
-            SyncDecoder::One(d) => d.decode_float(packet, out, false),
-            SyncDecoder::Multi(d) => d.decode_float(packet, out, false),
+        match self.get() {
+            Inner::One(d) => d.decode_float(packet, out, false),
+            Inner::Multi(d) => d.decode_float(packet, out, false),
         }
     }
 
     fn reset_state(&mut self) -> opus::Result<()> {
-        match self {
-            SyncDecoder::One(d) => d.reset_state(),
-            SyncDecoder::Multi(d) => d.reset_state(),
+        match self.get() {
+            Inner::One(d) => d.reset_state(),
+            Inner::Multi(d) => d.reset_state(),
         }
     }
 }
@@ -148,7 +151,7 @@ impl OpusDecoder {
         let failed = |_| symphonia::core::errors::Error::Unsupported("opus: decoder setup failed");
         let (inner, order) = match multistream(params.extra_data.as_deref()) {
             Some((streams, coupled, mapping)) if mapping.len() == channels => (
-                SyncDecoder::Multi(
+                Inner::Multi(
                     opus::MSDecoder::new(OPUS_RATE, streams, coupled, &mapping).map_err(failed)?,
                 ),
                 VORBIS_TO_WAVE[channels - 1],
@@ -162,7 +165,7 @@ impl OpusDecoder {
                     _ => opus::Channels::Stereo,
                 };
                 let one = opus::Decoder::new(OPUS_RATE, layout).map_err(failed)?;
-                (SyncDecoder::One(one), VORBIS_TO_WAVE[channels - 1])
+                (Inner::One(one), VORBIS_TO_WAVE[channels - 1])
             }
         };
 
@@ -173,7 +176,7 @@ impl OpusDecoder {
         params.sample_rate = Some(OPUS_RATE);
 
         Ok(OpusDecoder {
-            inner,
+            inner: SyncDecoder(Mutex::new(inner)),
             buf: AudioBuffer::new(spec, MAX_FRAME),
             scratch: vec![0.0; MAX_FRAME * channels],
             channels,

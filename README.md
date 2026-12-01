@@ -4,7 +4,7 @@ A local music player for active listeners, with a sampler, a tape looper and two
 
 When you download playr, you get three implementations: `playr`, a terminal app, `playr-gui`, a desktop gui app, and `playr-server`, a server for a machine without a screen, controlled from a web page or Open Sound Control (OSC).
 
-None of the three contact external services or download any metadata and images. Indeed, `playr` and `playr-gui` have no network code at all. `playr-server` runs on your local network and communicates only with the browsers and OSC apps you connect to it.
+None of the three contact external services or download any metadata and images. `playr` and `playr-gui` open no network connections. On Linux they reach the desktop's media controls over D-Bus, a local socket. The window's About links open in your browser when clicked. `playr-server` runs on your local network and communicates only with the browsers and OSC apps you connect to it.
 
 ![Varispeed on a Boards of Canada record is a good use of an afternoon.](https://raw.githubusercontent.com/shakfu/playr/main/docs/media/playr.png)
 

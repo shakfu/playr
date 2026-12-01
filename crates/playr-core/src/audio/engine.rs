@@ -368,7 +368,7 @@ impl Engine {
             Cmd::Jump(index) => self.jump(index),
             Cmd::TogglePause if self.state == State::Playing => {
                 if let Some(o) = &self.out {
-                    o.pause();
+                    o.fade_out();
                 }
                 self.state = State::Paused;
             }
@@ -376,7 +376,7 @@ impl Engine {
                 State::Playing => {}
                 State::Paused => {
                     if let Some(o) = &self.out {
-                        o.play();
+                        o.fade_in();
                     }
                     self.state = State::Playing;
                 }

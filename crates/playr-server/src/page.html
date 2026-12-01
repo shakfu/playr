@@ -359,7 +359,8 @@ function fail(text) {
 // an empty one, or null after showing why the request failed.
 async function call(path, body) {
   try {
-    const init = body === undefined ? {} : { method: "POST", body };
+    // `X-Playr` marks the request as the page's; see `http.rs`.
+    const init = body === undefined ? {} : { method: "POST", body, headers: { "X-Playr": "1" } };
     const response = await fetch(path, init);
     if (!response.ok) {
       fail(await response.text());

@@ -238,6 +238,28 @@ fn a_change_is_stored_once_it_holds_still() {
     assert_eq!(stored().as_deref(), Some("0.3"));
 }
 
+/// A value whose write failed is written again later, not counted as stored.
+#[test]
+fn a_failed_store_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("library.db");
+    let mut m = model(&library, Program::Terminal, "persist = ['volume']");
+    let other = db::open(&library).unwrap();
+    // Without its table, the write fails.
+    other.execute_batch("DROP TABLE state").unwrap();
+    m.perform(Action::SetVolume(0.3));
+    m.refresh();
+    std::thread::sleep(SAVE_AFTER + SAVE_AFTER / 5);
+    m.refresh();
+
+    other
+        .execute_batch("CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        .unwrap();
+    std::thread::sleep(SAVE_AFTER + SAVE_AFTER / 5);
+    m.refresh();
+    assert_eq!(db::state(&other, "master").unwrap().as_deref(), Some("0.3"));
+}
+
 #[test]
 fn nothing_is_stored_unless_named() {
     let dir = tempfile::tempdir().unwrap();

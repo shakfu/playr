@@ -34,7 +34,7 @@ fn server() -> Server {
 fn start(rescan: bool, token: Option<&str>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let (send, requests) = mpsc::channel();
+    let (send, requests) = mpsc::sync_channel(playr_server::owner::QUEUE);
     let (tell, seen) = mpsc::channel();
     std::thread::spawn(move || fake_owner(requests, tell));
     let latest = Arc::new(Latest::default());
@@ -134,7 +134,7 @@ impl Server {
         self.raw(
             &format!(
                 "{method} {path} HTTP/1.1\r\nHost: {}\r\nCookie: playr_token={TOKEN}\r\n\
-                 Content-Length: {}",
+                 X-Playr: 1\r\nContent-Length: {}",
                 self.addr,
                 body.len()
             ),
@@ -252,7 +252,7 @@ fn a_post_from_another_origin_is_refused() {
     let post = |origin: &str| {
         server.raw(
             &format!(
-                "POST /command HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\
+                "POST /command HTTP/1.1\r\nHost: {host}\r\nX-Playr: 1\r\nOrigin: {origin}\r\n\
                  Cookie: playr_token={TOKEN}\r\nContent-Length: 5"
             ),
             "pause",
@@ -263,13 +263,54 @@ fn a_post_from_another_origin_is_refused() {
     assert_eq!(server.requests(), ["command pause"]);
 }
 
+/// A request the owner's full queue has no room for is answered at once.
+#[test]
+fn a_full_queue_answers_busy() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    // An owner that never reads, with room for one request.
+    let (send, _requests) = mpsc::sync_channel(1);
+    let config = http::Config {
+        token: None,
+        hosts: Vec::new(),
+        rescan: false,
+        timeout: Duration::from_secs(1),
+        answer_within: ANSWER_WITHIN,
+    };
+    std::thread::spawn(move || http::serve(listener, config, send, Arc::default()));
+    let (tell, seen) = mpsc::channel();
+    drop(tell);
+    let server = Server {
+        addr,
+        seen,
+        latest: Arc::default(),
+    };
+    assert_eq!(server.send("POST", "/close", "").status, 204);
+    let r = server.send("POST", "/close", "");
+    assert_eq!((r.status, r.body.as_str()), (503, "playr is busy"));
+}
+
+/// A POST without `X-Playr`, as a form sends, is refused even when the
+/// browser leaves out `Origin`.
+#[test]
+fn a_post_without_the_page_header_is_refused() {
+    let server = start(false, None);
+    let host = server.addr;
+    let r = server.raw(
+        &format!("POST /command HTTP/1.1\r\nHost: {host}\r\nContent-Length: 5"),
+        "pause",
+    );
+    assert_eq!(r.status, 403);
+    assert!(server.requests().is_empty());
+}
+
 #[test]
 fn a_proxy_serving_tls_gives_an_https_origin() {
     let server = server();
     let host = server.addr;
     let r = server.raw(
         &format!(
-            "POST /command HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\n\
+            "POST /command HTTP/1.1\r\nHost: {host}\r\nX-Playr: 1\r\nOrigin: https://{host}\r\n\
              Cookie: playr_token={TOKEN}\r\nContent-Length: 5"
         ),
         "pause",
@@ -277,7 +318,7 @@ fn a_proxy_serving_tls_gives_an_https_origin() {
     assert_eq!(r.status, 204);
     let r = server.raw(
         &format!(
-            "POST /command HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}.evil.example\r\n\
+            "POST /command HTTP/1.1\r\nHost: {host}\r\nX-Playr: 1\r\nOrigin: https://{host}.evil.example\r\n\
              Cookie: playr_token={TOKEN}\r\nContent-Length: 5"
         ),
         "pause",
@@ -296,13 +337,13 @@ fn an_open_server_needs_no_token_but_still_checks_host_and_origin() {
     let post = |head: String| server.raw(&head, "pause").status;
     assert_eq!(
         post(format!(
-            "POST /command HTTP/1.1\r\nHost: {host}\r\nContent-Length: 5"
+            "POST /command HTTP/1.1\r\nHost: {host}\r\nX-Playr: 1\r\nContent-Length: 5"
         )),
         204
     );
     assert_eq!(
         post(format!(
-            "POST /command HTTP/1.1\r\nHost: {host}\r\nOrigin: http://evil.example\r\nContent-Length: 5"
+            "POST /command HTTP/1.1\r\nHost: {host}\r\nX-Playr: 1\r\nOrigin: http://evil.example\r\nContent-Length: 5"
         )),
         403
     );
@@ -458,7 +499,7 @@ fn malformed_and_oversized_requests_are_refused() {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let head =
-        format!("POST /command HTTP/1.1\r\nHost: {host}\r\n{cookie}\r\nContent-Length: 1\r\n\r\n");
+        format!("POST /command HTTP/1.1\r\nHost: {host}\r\nX-Playr: 1\r\n{cookie}\r\nContent-Length: 1\r\n\r\n");
     stream.write_all(head.as_bytes()).unwrap();
     // A lone continuation byte is not UTF-8.
     stream.write_all(&[0x80]).unwrap();

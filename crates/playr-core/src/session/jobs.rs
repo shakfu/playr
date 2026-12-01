@@ -615,6 +615,9 @@ impl Session {
             Err(Refusal::NoLibraryFile)
         } else if self.scanning.load(Ordering::Relaxed) {
             Err(Refusal::ScanRunning)
+        } else if self.analysing.load(Ordering::Relaxed) {
+            // It would write analysis rows back under the forgotten root.
+            Err(Refusal::AnalysisRunning)
         } else if db::stored_root(&self.conn, dir).ok().flatten().is_none() {
             Err(Refusal::NotARoot(dir.to_path_buf()))
         } else {
@@ -628,11 +631,13 @@ impl Session {
     /// Done here rather than on a job: it asks the filesystem nothing, so it
     /// is one transaction rather than a walk of every file. It still waits for
     /// a scan, which writes the same rows.
-    pub fn forget_root(&mut self, dir: &Path) -> Result<Pruned, Refusal> {
+    pub fn forget_root(&mut self, dir: &Path) -> Result<Pruned, Notice> {
         self.check_forget(dir)?;
         let removed = db::forget_root(&self.conn, dir)
-            .ok()
-            .flatten()
+            .map_err(|e| Notice::Failed {
+                task: Task::Prune,
+                error: e.to_string(),
+            })?
             .ok_or_else(|| Refusal::NotARoot(dir.to_path_buf()))?;
         self.pruned();
         Ok(removed)

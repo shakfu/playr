@@ -56,7 +56,7 @@ An item citing "decision N" refers to [docs/dev/decisions.md](docs/dev/decisions
 
 ### Server
 
-- [ ] **OSC flood.** `playr-server/src/main.rs:158` queues requests on an unbounded `mpsc::channel()`. OSC is unauthenticated, a bundle expands to about 70 messages, and each runs a full `refresh`, so memory grows and HTTP commands time out (inference). Use a bounded `sync_channel` with `try_send`, or coalesce. Also, the 32 connection slots are taken before the Host or token check and held up to 10 s, so one LAN host can hold them all: cap per peer IP and shorten the head deadline. From the 0.18.0 review.
+- [ ] **The request head's deadline.** A connection may take `TIMEOUT`, 10 s, to send its head, before the `Host` or token check. With 8 connections per address and 32 in all, four hosts can still hold every slot. A head deadline of 2 or 3 s would free them sooner; it needs `read` to take two deadlines.
 
 - [ ] **Tried on a Raspberry Pi.** The arm64 archive's glibc requirement, the ALSA default device from `~/.asoundrc`, the systemd user service with lingering, and the CPU cost of resampling are unchecked on a Pi. `docs/guide-server.md` assumes them.
 
@@ -120,6 +120,8 @@ An item citing "decision N" refers to [docs/dev/decisions.md](docs/dev/decisions
 
 - [ ] **DSD (.dsf, .dff).** Three separate pieces: a container reader, a decimation filter to convert 1-bit PDM to PCM, and a decision about DoP. DoP also needs bit-perfect output to a `hw:` device, which `:device` can now confirm. SACD rips add DST, a fourth piece.
 
+- [ ] **MP3 frames that change channel count.** An MP3 whose frames go from mono to stereo, as two files joined with `cat`, plays only its mono part: Symphonia rejects every later stereo frame as a decode error, and playr skips them (40 packets for 1.5 s, tested 2026-12-01). The review's guess, swapped channels, does not happen. **upstream**.
+
 - [ ] **AAC gapless.** AAC decodes about 1900 frames long because encoder delay and padding are not trimmed. **upstream**, in Symphonia.
 
 - [ ] **Opus in WebM end padding.** 648 frames of padding survive because Matroska does not report it as a packet trim. **upstream**.
@@ -128,8 +130,6 @@ An item citing "decision N" refers to [docs/dev/decisions.md](docs/dev/decisions
 
 ### Architecture
 
-- [ ] **A DJ tab.** Two decks with beat matching, scoped in `docs/dev/dj-engine.md`. DJing is outside the primary user of decision 2, so a decision comes first. Of its build steps, the grid (2) and the x2 and /2 correction are built; next is step 1, a `playr-dsp` crate holding the looper's read head, ramps and filters, which both would share.
-
 - [ ] **Unmaintained dependencies.** `cargo audit` finds no vulnerabilities, but warns that `ttf-parser`, pulled in by winit, is unmaintained. Recheck after each egui upgrade. **upstream**.
 
 - [ ] **CI gates test less than they claim.** The msrv job checks only `playr`, `playr-core` and `playr-app` on 1.89, though its comment says every crate but `playr-gui`; `playr-gui`'s 1.95 is never checked. `--no-default-features` is never built, so `opus_reports_cleanly_when_the_feature_is_off` never runs. The release `check` job runs `make test` on Linux only, and a tag does not wait for test.yml on macOS or Windows; call test.yml with `workflow_call`. `--locked` is missing from test.yml and the Makefile. From the 0.18.0 review.
@@ -137,36 +137,6 @@ An item citing "decision N" refers to [docs/dev/decisions.md](docs/dev/decisions
 - [ ] **Release supply chain.** Actions are pinned by tag, `dtolnay/rust-toolchain@stable` by branch; pin by SHA. Release assets carry only a `SHA256SUMS` from the same workflow: add provenance (`actions/attest-build-provenance`) or a signature. The ffmpeg and nfpm downloads are not checksummed. No `rust-toolchain.toml`, so a new clippy lint can fail `-D warnings` with no code change. From the 0.18.0 review.
 
 - [ ] **Smaller findings, not rechecked since 0.18.0.** From the review of 2026-10-11; each needs checking against the current code first:
-
-  - U16 output truncates (`output.rs:161`); I16 now rounds. Pause and resume are hard cuts mid-waveform.
-
-  - A mid-stream channel-count change may swap L/R under resampling (`decode.rs`; inference).
-
-  - `update_albums` opens a DEFERRED transaction; under WAL a concurrent commit fails it with `SQLITE_BUSY_SNAPSHOT`. Use `TransactionBehavior::Immediate`.
-
-  - `export_marks` writes `<stem><suffix>` with `fs::write`, so two tracks sharing a stem overwrite each other's file.
-
-  - `forget_root` maps any DB error to `NotARoot`; `check_forget` refuses during a scan but not an analysis.
-
-  - Cue sheets keep the `\\?\` prefix on Windows and emit `TRACK 100` and above; `file:///C:/` M3U URLs read as `/C:/...` on Windows.
-
-  - An unwritable lock file leaves playr running unlocked with no warning (`instance.rs`).
-
-  - History joins on `\n` and does not strip newlines on push (`persist.rs`).
-
-  - `save_values` marks values saved even when `Session::set_state` failed.
-
-  - The Origin check is skipped when Origin is absent; under `--open` that allows `text/plain` form CSRF (inference). Require a custom header on POST.
-
-  - `playr_token` is visible to other services on the same host, since cookies are not isolated by port. Document it.
-
-  - `playr-server.service` listens on `0.0.0.0:8080` with no sandboxing directives.
-
-  - The window's system font fallback can load symbol or emoji faces (Apple Symbols, `seguisym.ttf`, `fc-match`'s first pick).
-
-  - `unsafe impl Sync for SyncDecoder` (`opus.rs:105`) relies on opus 0.4's current `&self` methods under a caret requirement; pin `=0.4.x` or use a `Mutex`.
-
-  - `docs/architecture.md` says "current as of 0.12.0"; README.md:7 says `playr` and `playr-gui` have no network code, though both link zbus on Linux and the window opens a browser.
 
   - Fixed sleeps that may flake on loaded runners: `playr-core/tests/engine.rs`, `playr-app/tests/model.rs`, `playr-core/tests/modes.rs`.
 

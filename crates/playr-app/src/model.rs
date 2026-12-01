@@ -711,15 +711,23 @@ impl Model {
             self.unsaved = Some((values, since));
             return;
         }
+        let mut written = true;
         for &p in &self.persist {
             let text = persist::encode(p, &values);
             if text != persist::encode(p, &self.saved) {
-                self.session
+                written &= self
+                    .session
                     .set_state(&persist::key(p, self.program), &text);
             }
         }
-        self.saved = values;
-        self.unsaved = None;
+        // A failed write is tried again after another `SAVE_AFTER`.
+        match written {
+            true => {
+                self.saved = values;
+                self.unsaved = None;
+            }
+            false => self.unsaved = Some((values, Instant::now())),
+        }
     }
 
     /// Stores the playing track and position, to offer at the next start.

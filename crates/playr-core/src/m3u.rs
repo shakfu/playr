@@ -71,14 +71,23 @@ pub fn paths(text: &str, dir: &Path) -> Vec<PathBuf> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| match l.strip_prefix("file://") {
             // `file:///m/a.flac`, or `file://localhost/m/a.flac`.
-            Some(rest) => Some(PathBuf::from(decode(
+            Some(rest) => Some(PathBuf::from(drive(decode(
                 rest.strip_prefix("localhost").unwrap_or(rest),
-            ))),
+            )))),
             // Another scheme, such as a stream's URL, names no file.
             None if l.contains("://") => None,
             None => Some(dir.join(l)),
         })
         .collect()
+}
+
+/// A URL's path `/C:/m/a.flac` as the drive path `C:/m/a.flac` (RFC 8089,
+/// appendix E.2); any other path as it is.
+fn drive(path: String) -> String {
+    match path.as_bytes() {
+        [b'/', letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic() => path[1..].into(),
+        _ => path,
+    }
 }
 
 /// `%XX` escapes decoded as bytes; an escape that is not two hex digits is

@@ -8,6 +8,38 @@ Notable changes to playr. Format follows [Keep a Changelog](https://keepachangel
 
 - The release workflow no longer publishes to crates.io. Crates are published by hand, so the job had no token and failed on the 0.21.0 tag.
 
+- Pause and resume fade the player over one device callback, where both cut mid-waveform and clicked. Only the pause toggle fades. A cued track, a one-shot's end and a deck handover still cut on their frame, and a track or one-shot started from a pause plays at full level at once, so a one-shot's own fades stay sample-exact.
+
+- `playr-server` requires an `X-Playr` header on every POST; the page sends it. The `Origin` check let a POST without `Origin` through, which a browser may send from a form, so under `--open` a page on another site could send commands. A script calling the server must now add the header.
+
+- `playr-server` queues at most 256 requests for its owner, and accepts at most 8 connections from one address, loopback exempt. An OSC flood grew the queue without bound, each message running a refresh, and one host could take all 32 connections. OSC drops what the queue has no room for; HTTP answers 503.
+
+- `packaging/linux/playr-server.service` sets the sandboxing a user service can apply without user namespaces: `NoNewPrivileges`, `RestrictAddressFamilies` and five others. `ProtectSystem` and `ProtectHome` are left out, since in a user service they imply `PrivateUsers`, which drops the `audio` group that ALSA's `/dev/snd` needs.
+
+- playr warns on the status line, or on `playr-server`'s stderr, when it runs without the one-instance lock because the lock file could not be created or locked.
+
+### Fixed
+
+- U16 output truncated each sample where I16 rounds. It is now I16 offset by half the range, and `:device` counts U16 as a 16-bit format that can be bit-perfect.
+
+- A cue sheet from `:mark-export cue` kept the `\\?\` prefix of a Windows library path, which other players may not read, and numbered tracks past 99, which the format does not allow. Marks past track 99 are left out and counted in the message.
+
+- `:mark-export` named its file after the track's file name alone, so two tracks of the same name in different folders overwrote each other's export. The name now adds 8 hex digits hashed from the whole path: `NAME-HASH-labels.txt`, `NAME-HASH.cue`. A hash over `NAME-2` on a clash, since an Audacity label file does not say which track wrote it. Exports made before keep their old names.
+
+- An M3U entry `file:///C:/m/a.flac` was read as the path `/C:/m/a.flac`.
+
+- Forgetting a root with `:roots rm` reported "not a root" for any database error, and was allowed while an analysis ran, which then wrote analysis rows back under the forgotten root.
+
+- Album loudness after an analysis could fail with `SQLITE_BUSY_SNAPSHOT` when another connection wrote meanwhile: its transaction read before writing without taking the write lock first.
+
+- A remembered value whose write failed, under `persist`, was counted as saved and not written again until it changed. It is now retried.
+
+- A command line holding a line break was saved to the history as several entries.
+
+- The window could add a bitmap-only emoji font, such as Noto Color Emoji, as a fallback. egui draws outlines only, so its characters drew blank instead of as boxes.
+
+- The Opus decoder's `unsafe impl Sync` relied on opus 0.4 keeping its one `&self` method harmless. A `Mutex`, reached without locking, replaces it.
+
 ## [0.21.0]
 
 ### Added

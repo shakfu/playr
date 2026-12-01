@@ -50,6 +50,7 @@ fn paths_are_read_as_other_players_write_them() {
                 ../c.ogg\n\
                 file:///abs/with%20space%C3%A9.flac\n\
                 file://localhost/abs/d.flac\n\
+                file:///C:/m/e%20f.flac\n\
                 https://example.com/stream\n\
                 # a comment\n";
     assert_eq!(
@@ -60,6 +61,7 @@ fn paths_are_read_as_other_players_write_them() {
             PathBuf::from("/lists/../c.ogg"),
             PathBuf::from("/abs/with space\u{e9}.flac"),
             PathBuf::from("/abs/d.flac"),
+            PathBuf::from("C:/m/e f.flac"),
         ]
     );
     assert_eq!(m3u::name(text), None);

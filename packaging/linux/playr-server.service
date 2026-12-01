@@ -22,6 +22,16 @@ ExecStart=%h/.local/bin/playr-server --listen 0.0.0.0:8080
 # Tries again after a failure, such as no audio device yet at boot.
 Restart=on-failure
 RestartSec=5
+# Limits a user service can set without user namespaces. ProtectSystem= and
+# ProtectHome= would imply PrivateUsers=, which drops the audio group that
+# ALSA's /dev/snd needs. Remove a line if the server fails to start.
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=default.target

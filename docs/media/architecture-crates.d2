@@ -45,6 +45,10 @@ core: "playr-core" {
   wave: "wave\nPeaks"
 }
 
+looper: "playr-looper\ntape engine"
+dj: "playr-dj\nDJ engine"
+dsp: "playr-dsp\nramps, filters, interpolation"
+
 playr -> app: "actions, commands, keys"
 playr -> core: "Session, types"
 gui -> app: "actions, commands, keys"
@@ -55,3 +59,7 @@ tauri -> core: "serde feature (step 8)" {
   style.stroke-dash: 3
 }
 app -> core: "calls Session"
+app -> looper: "ready loops"
+app -> dj: "decoded tracks"
+looper -> dsp
+dj -> dsp

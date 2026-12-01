@@ -1537,8 +1537,10 @@ impl History {
         History { lines }
     }
 
-    /// Records `line`, unless it is blank or repeats the line before it.
+    /// Records `line`, unless it is blank or repeats the line before it. A
+    /// line break becomes a space: the saved history is a line per entry.
     pub fn push(&mut self, line: &str) {
+        let line = line.replace(['\n', '\r'], " ");
         let line = line.trim();
         if line.is_empty() || self.lines.last().is_some_and(|l| l == line) {
             return;

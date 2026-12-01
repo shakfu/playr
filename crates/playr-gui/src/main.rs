@@ -10,6 +10,7 @@ use eframe::egui;
 use playr_app::config::{self, Config, Program};
 use playr_app::dispatch::Frontend;
 use playr_app::instance::{self, Instance};
+use playr_app::message::Message;
 use playr_app::model::Model;
 use playr_core::audio::Player;
 use playr_core::db::{self, Track};
@@ -68,6 +69,11 @@ fn main() -> eframe::Result {
     match start(cli) {
         Ok(mut start) => {
             let _instance = start.instance.take();
+            // Copied out: the closure must not own the lock, which it drops.
+            let unlocked = _instance
+                .as_ref()
+                .and_then(|i| i.unlocked())
+                .map(String::from);
             eframe::run_native(
                 "playr",
                 options,
@@ -85,6 +91,9 @@ fn main() -> eframe::Result {
                     // `:scan` creates the library here when there is none yet.
                     model.session_mut().set_library_path(start.library);
                     model.attach_media(window_handle(cc));
+                    if let Some(why) = unlocked {
+                        model.notify(Message::Unlocked(why));
+                    }
                     Ok(Box::new(Gui::new(model)))
                 }),
             )

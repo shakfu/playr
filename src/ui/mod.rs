@@ -245,6 +245,11 @@ impl App {
         self.colour = colour;
     }
 
+    /// Shows `message` on the status line, as the model's own are.
+    pub fn notify(&mut self, message: Message) {
+        Frontend::notify(&mut self.model, message);
+    }
+
     /// The model behind the interface, for reading.
     pub fn model(&self) -> &Model {
         &self.model

@@ -125,6 +125,14 @@ Sent to `--osc-reply HOST:PORT`:
 
 - **`Host` and `Origin` checks.** Without them, a web page open in the user's browser can send requests, directly or through DNS rebinding. They apply with `--open` too. An `https` origin is accepted, for a proxy serving TLS; its host name needs `--host`.
 
+- **`X-Playr` on every POST.** A browser may leave `Origin` out of a form's POST. A form cannot send this header, and another site's script cannot without a CORS preflight, which the server never grants. It applies with `--open` too.
+
+- **The cookie is per host, not per port.** Browsers do not isolate cookies by port ([RFC 6265, section 8.5](https://www.rfc-editor.org/rfc/rfc6265#section-8.5)), so another web service on the same host name receives `playr_token`.
+
+- **Bounded queue.** Requests wait for the owner in a queue of `owner::QUEUE`, 256. OSC drops a message that does not fit; HTTP answers 503. An OSC flood cannot grow memory.
+
+- **Connections.** 32 at once, at most 8 from one address. Loopback is exempt, since a reverse proxy on the same machine carries every client's requests.
+
 - **Allow list.** `web::allowed` refuses quitting, the sampler, `:map`, and every command that takes a path.
 
 - **Names.** `Host` must be an IP address, `localhost`, a `.local` name, or a name given with `--host`. A domain an attacker owns can resolve to the Pi, but its name is not on that list.

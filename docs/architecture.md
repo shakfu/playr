@@ -1,6 +1,6 @@
 # One core, several frontends
 
-Design note, current as of playr 0.12.0. Steps 1 to 7 of the split are done; step 8 is deferred. The frontends are the terminal, the desktop window, `playr-gui`, and a server controlled from a web page, `playr-server`.
+Design note, checked against playr 0.21.0. Steps 1 to 7 of the split are done; step 8 is deferred. The frontends are the terminal, the desktop window, `playr-gui`, and a server controlled from a web page, `playr-server`.
 
 The goal: the terminal interface is one frontend of a core that an egui app or a Tauri app could also drive. Everything but presentation is shared.
 
@@ -34,8 +34,8 @@ So the core:
 
 ```
 playr         terminal frontend  ---+                 +-> playr-core
-playr-gui     egui frontend      ---+--> playr-app ---+
-playr-server  web and OSC        ---+                 +-> playr-looper
+playr-gui     egui frontend      ---+--> playr-app ---+-> playr-looper --+
+playr-server  web and OSC        ---+                 +-> playr-dj ------+-> playr-dsp
 playr-tauri   Tauri backend      -----------------> playr-core [serde]
 ```
 
@@ -388,9 +388,9 @@ Each step left `make test` passing. Only step 7 changed behaviour: the `mode` pr
 
 ## Decisions left open
 
-- **One process.** The terminal, the window and the server never run at once; `playr_app::instance` holds a per-user lock. Each `Session` checks names and marks against its own copy of the library, so a second writer would act on stale data. To use the terminal where the server runs, stop the server first.
+- **One process.** The terminal, the window and the server never run at once; `playr_app::instance` holds a per-user lock. Each `Session` checks names and marks against its own copy of the library, so a second writer would act on stale data. To use the terminal where the server runs, stop the server first, or run `playr-server --tui`.
 
-- **Daemon.** `playr-server` is half of one: a process owning a `Model`, with a web page and OSC as clients over HTTP and UDP. The terminal and the window are not its clients, so they still cannot control the same playback. Making them clients costs a protocol for `Model` state; its JSON is built by hand in `playr_server::web`, not by the `serde` feature. A `--tui` mode, draining the server's request channel in the terminal's loop, would join the two in one process instead. See `docs/dev/server.md`.
+- **Daemon.** `playr-server` is half of one: a process owning a `Model`, with a web page and OSC as clients over HTTP and UDP. The terminal and the window are not its clients, so they still cannot control the same playback. Making them clients costs a protocol for `Model` state; its JSON is built by hand in `playr_server::web`, not by the `serde` feature. `playr-server --tui` joins the terminal and the server in one process instead, draining the request channel in the terminal's loop. See `docs/dev/server.md`.
 
 - **Library loading.** `Session::tracks` returns the whole library in memory. The window lays out only the rows in view, and the server sends the web page 200 rows at a time from that copy. A library too large to hold would need `tracks_page(offset, count)` from the database.
 

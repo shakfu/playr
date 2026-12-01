@@ -105,7 +105,8 @@ fn run(cli: Cli) -> Result<(), Vec<String>> {
     if cli.tui && !terminal {
         return Err(vec!["--tui needs a terminal: stdout is not one".into()]);
     }
-    let _instance = instance::claim().map_err(|e| vec![e])?;
+    let instance = instance::claim().map_err(|e| vec![e])?;
+    let unlocked = instance.unlocked().map(|why| Message::Unlocked(why.into()));
     // Read first: `[server]` may hold the flags below.
     let config = match (&cli.settings, config::default_path()) {
         (Some(path), _) => Config::load_for(Program::Server, path, true),
@@ -155,7 +156,7 @@ fn run(cli: Cli) -> Result<(), Vec<String>> {
     let mut model = Model::new(conn, player, Vec::new(), config);
     model.session_mut().set_library_path(library);
 
-    let (requests, received) = mpsc::channel();
+    let (requests, received) = mpsc::sync_channel(owner::QUEUE);
     let latest = Arc::new(Latest::default());
     let server = http::Config {
         token,
@@ -189,11 +190,17 @@ fn run(cli: Cli) -> Result<(), Vec<String>> {
         }
     };
     if !cli.tui {
+        if let Some(m) = &unlocked {
+            eprintln!("playr-server: {}", playr_app::message::text(m));
+        }
         owner::run(model, received, publish);
         return Ok(());
     }
     let mut screen = ratatui::try_init().map_err(|e| fail(&format!("--tui: {e}")))?;
     model.notify(Message::Serving(address.clone()));
+    if let Some(m) = unlocked {
+        model.notify(m);
+    }
     let mut app = playr::ui::App::with_model(model);
     app.set_colour(std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()));
     ratatui::crossterm::style::force_color_output(true);

@@ -53,6 +53,8 @@ ssh pi.local 'echo "http://$(hostname).local:8080/?token=$(cat ~/.local/share/pl
 
 Delete `server.token` and restart to make a new token. Browsers holding the old one are then refused.
 
+Browsers send the cookie to every port of the same host name. Another web service on that machine, under the same name, receives the token.
+
 ### No token: --open
 
 ```sh
@@ -63,7 +65,7 @@ playr-server --listen 0.0.0.0:8080 --open
 
 - The `Host` header must be an IP address, `localhost`, a `.local` name, or a name given with `--host`, so a website whose domain resolves to the machine is refused.
 
-- A POST from a page on another origin is refused, so a website open in your browser cannot send commands.
+- A POST from a page on another origin, or without the page's `X-Playr` header, is refused, so a website open in your browser cannot send commands. A script needs the header: `curl -H 'X-Playr: 1' --data pause http://pi.local:8080/command`.
 
 ### Behind a proxy
 

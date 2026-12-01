@@ -176,6 +176,14 @@ fn covered(bytes: &[u8], index: u32, chars: &BTreeSet<char>) -> Vec<char> {
     let Ok(font) = skrifa::FontRef::from_index(bytes, index) else {
         return Vec::new();
     };
+    // egui draws outlines only. A colour emoji face holding bitmaps alone, as
+    // Noto Color Emoji, would draw its characters blank rather than as boxes.
+    let outlines = [b"glyf", b"CFF ", b"CFF2"]
+        .iter()
+        .any(|t| font.table_data(skrifa::Tag::new(t)).is_some());
+    if !outlines {
+        return Vec::new();
+    }
     let map = font.charmap();
     chars
         .iter()
@@ -406,6 +414,19 @@ mod tests {
         let path = dir.join("latin.ttf");
         std::fs::write(&path, &*fonts.font_data["Ubuntu-Light"].font).unwrap();
         (path, 0)
+    }
+
+    /// A face with no outline table, as a bitmap emoji font, covers nothing.
+    #[test]
+    fn a_face_without_outlines_covers_nothing() {
+        let fonts = definitions();
+        let mut bytes = (*fonts.font_data["Ubuntu-Light"].font).as_ref().to_vec();
+        let chars = BTreeSet::from(['a']);
+        assert_eq!(covered(&bytes, 0, &chars), ['a']);
+        // Renames the `glyf` table in the table directory, as if it were absent.
+        let at = bytes.windows(4).position(|w| w == b"glyf").unwrap();
+        bytes[at..at + 4].copy_from_slice(b"CBDT");
+        assert!(covered(&bytes, 0, &chars).is_empty());
     }
 
     #[test]

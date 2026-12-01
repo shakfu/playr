@@ -672,6 +672,11 @@ fn an_analysis_reports_each_file_then_what_it_measured() {
         Err(Refusal::AnalysisRunning),
         "a second analysis started"
     );
+    assert_eq!(
+        session.check_forget(&songs),
+        Err(Refusal::AnalysisRunning),
+        "a root forgotten under an analysis"
+    );
     let seen = until(&events, |e| matches!(e, Event::Analysed { .. }));
     assert!(
         seen.iter().any(|e| matches!(

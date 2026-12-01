@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 use playr_app::action::Action;
@@ -209,7 +209,7 @@ fn number_or_bool(arg: &OscType) -> Option<f64> {
 
 /// Receives on `socket` and sends each request to the owner, until the owner
 /// has gone.
-pub fn listen(socket: UdpSocket, requests: Sender<Request>) {
+pub fn listen(socket: UdpSocket, requests: SyncSender<Request>) {
     let mut buf = [0u8; rosc::decoder::MTU];
     loop {
         // An error here is about one datagram, or on Windows about an earlier send.
@@ -221,8 +221,9 @@ pub fn listen(socket: UdpSocket, requests: Sender<Request>) {
         };
         let mut messages = Vec::new();
         flatten(packet, &mut messages);
+        // A message the queue has no room for is dropped, as UDP may drop it.
         for request in messages.iter().filter_map(request) {
-            if requests.send(request).is_err() {
+            if let Err(TrySendError::Disconnected(_)) = requests.try_send(request) {
                 return;
             }
         }

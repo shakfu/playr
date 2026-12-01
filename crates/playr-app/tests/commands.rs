@@ -878,6 +878,10 @@ fn history_skips_blanks_and_repeats_and_keeps_the_newest() {
     }
     assert_eq!(full.lines().len(), HISTORY_LEN);
     assert_eq!(full.lines()[0], "seek 5");
+
+    // One entry, as the saved history reads it back.
+    let pasted = history(&["search a\nb\r\n"]);
+    assert_eq!(pasted.lines(), ["search a b"]);
 }
 
 #[test]

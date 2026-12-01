@@ -1336,7 +1336,7 @@ fn confirmed_now(question: Confirm, f: &mut impl Frontend) {
         },
         Confirm::ForgetRoot(dir) => match f.session_mut().forget_root(&dir) {
             Ok(removed) => f.notify(Outcome::Forgot { dir, removed }.into()),
-            Err(refusal) => f.notify(refusal.into()),
+            Err(notice) => f.notify(notice.into()),
         },
         Confirm::Resume { path, at, queue } => f.session_mut().resume(path, at, queue),
         Confirm::ResumeTape(saved) => crate::tape::resume(f, *saved),

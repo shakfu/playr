@@ -130,11 +130,13 @@ pub enum Outcome {
         at: Duration,
         label: Option<String>,
     },
-    /// The playing track's `marks` written as `format` to `path`.
+    /// The playing track's `marks` written as `format` to `path`, and the
+    /// marks the format had no room for.
     MarksExported {
         path: PathBuf,
         format: crate::labels::MarkFile,
         marks: usize,
+        left_out: usize,
     },
     /// Seeked to the mark at `at`.
     AtMark {
