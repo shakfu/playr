@@ -41,13 +41,17 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
 
-      # Every runner makes its test audio with ffmpeg 9.0. Ubuntu 22.04's own
-      # package is 4.4, whose encoders write different files, so Linux takes
-      # BtbN's static build of the 9.0 series, which updates within 9.0.
+      # Ubuntu 22.04's own ffmpeg is 4.4, whose encoders write different test
+      # audio, so Linux takes BtbN's static build of the newest release series,
+      # as brew and choco do. BtbN drops old series, so a pinned name 404s.
       - name: Install ffmpeg
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          build=ffmpeg-n9.0-latest-linux64-gpl-9.0
+          build=$(gh release view latest -R BtbN/FFmpeg-Builds --json assets -q '.assets[].name' \
+            | grep -E '^ffmpeg-n[0-9.]+-latest-linux64-gpl-[0-9.]+\.tar\.xz$' | sort -V | tail -1)
+          build=${build%.tar.xz}
           curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$build.tar.xz" | tar xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$build/bin" >> "$GITHUB_PATH"
 
